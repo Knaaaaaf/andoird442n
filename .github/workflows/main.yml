@@ -22,6 +22,23 @@ jobs:
           echo "PROJ=$(dirname "$S")" >> "$GITHUB_ENV"
           echo "Projekt: $(dirname "$S")"
 
+      - name: Sprawdz i napraw pliki Gradle (build.gradle z app/ nie moze byc w glownym katalogu)
+        working-directory: ${{ env.PROJ }}
+        run: |
+          [ -f app/build.gradle ] || { echo "BRAK app/build.gradle - wgraj folder app/ razem z podfolderami"; ls -la; exit 1; }
+          grep -q "com.android.application" app/build.gradle || { echo "app/build.gradle ma zla zawartosc"; exit 1; }
+          [ -f app/src/main/AndroidManifest.xml ] || { echo "BRAK app/src/main/AndroidManifest.xml"; find . -not -path "./.git/*" | head -50; exit 1; }
+          cat > build.gradle <<'EOG'
+          buildscript {
+              repositories { google(); mavenCentral() }
+              dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
+          }
+          allprojects { repositories { google(); mavenCentral() } }
+          EOG
+          sed -i 's/^          //' build.gradle
+          printf 'rootProject.name = "MCServer"\ninclude ":app"\n' > settings.gradle
+          echo "== build.gradle:"; cat build.gradle
+
       - name: Android SDK - licencje i platforma 33
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
