@@ -118,9 +118,9 @@ public class MainActivity extends Activity implements ServerService.Listener {
     }
 
     // ---- instalacja ----
+    // Paper 1.12.2 build 1620 (hash obiektu z PaperMC)
     private static final String SERVER_URL =
-            "https://piston-data.mojang.com/v1/objects/886945bfb2b978778c3a0288fd7fab09d315b25f/server.jar";
-    private static final String SERVER_SHA1 = "886945bfb2b978778c3a0288fd7fab09d315b25f";
+            "https://fill-data.papermc.io/v1/objects/3a2041807f492dcdc34ebb324a287414946e3e05ec3df6fd03f5b5f7d9afc210/paper-1.12.2-1620.jar";
 
     private static final Net.Progress PROG = new Net.Progress() {
         public void onProgress(int pct, long bytes) {
@@ -144,23 +144,35 @@ public class MainActivity extends Activity implements ServerService.Listener {
                 File sdir = ServerService.serverDir(MainActivity.this);
                 sdir.mkdirs();
 
-                // 1) serwer: z karty SD albo z Mojanga
+                // 1) serwer: z karty SD -> wbudowany Paper w APK -> ewentualnie pobranie
                 boolean have = false;
                 for (String n : new String[]{"server.jar", "paper.jar"}) {
                     File l = new File(sd, n);
                     if (l.isFile()) { ServerService.log("[app] kopiuje " + n); copy(new FileInputStream(l), new File(sdir, n)); have = true; }
                 }
                 if (!have && !new File(sdir, "server.jar").isFile() && !new File(sdir, "paper.jar").isFile()) {
-                    File out = new File(sdir, "server.jar");
-                    ServerService.log("[app] pobieram server 1.12.2 z Mojang...");
-                    String h;
-                    try { h = Net.download(SERVER_URL, out, false, PROG); }
-                    catch (Exception e) {
-                        ServerService.log("[app] pobieranie: " + e + " - ponawiam z kontrola SHA-1");
-                        h = Net.download(SERVER_URL, out, true, PROG);   // bezpieczne: sprawdzamy hash
+                    File out = new File(sdir, "paper.jar");
+                    boolean bundled = false;
+                    try {
+                        InputStream ai = getAssets().open("paper.jar");
+                        ServerService.log("[app] kopiuje wbudowany Paper 1.12.2-1620...");
+                        copy(ai, out); bundled = true;
+                        ServerService.log("[app] paper.jar OK (wbudowany, " + (out.length() / 1048576) + " MB)");
+                    } catch (IOException noAsset) { /* brak w APK - pobierzemy */ }
+                    if (!bundled) {
+                        ServerService.log("[app] pobieram Paper 1.12.2-1620 z PaperMC...");
+                        try {
+                            Net.download(SERVER_URL, out, false, PROG);
+                        } catch (Exception e) {
+                            ServerService.log("[app] pobieranie: " + e + " - ponawiam (trustAll)");
+                            Net.download(SERVER_URL, out, true, PROG);
+                        }
+                        if (!out.isFile() || out.length() < 1000000) {
+                            out.delete();
+                            throw new IOException("pobrany plik jest zbyt maly / uszkodzony");
+                        }
+                        ServerService.log("[app] paper.jar OK (" + (out.length() / 1048576) + " MB)");
                     }
-                    if (!SERVER_SHA1.equalsIgnoreCase(h)) { out.delete(); throw new IOException("zly SHA-1: " + h); }
-                    ServerService.log("[app] server.jar OK (SHA-1 sie zgadza)");
                 }
 
                 // 2) JRE: archiwum jre* z karty SD -> URL z pola -> wbudowane w aplikacje
