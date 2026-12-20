@@ -21,4 +21,8 @@ cd - >/dev/null
 mkdir -p app/src/main/assets
 tar --owner=0 --group=0 -C "$W/jre" -cf - . | gzip -9 > app/src/main/assets/jre8-arm.tar.gz
 ls -la app/src/main/assets/jre8-arm.tar.gz
+# server.jar 1.12.2 w APK (Android 4.4 nie dogaduje sie z HTTPS Mojanga)
+curl -fL --retry 3 --retry-delay 5 -o app/src/main/assets/server.jar https://piston-data.mojang.com/v1/objects/886945bfb2b978778c3a0288fd7fab09d315b25f/server.jar
+echo "886945bfb2b978778c3a0288fd7fab09d315b25f  app/src/main/assets/server.jar" | sha1sum -c -
+ls -la app/src/main/assets
 rm -rf "$W"
