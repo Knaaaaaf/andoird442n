@@ -118,9 +118,12 @@ public class MainActivity extends Activity implements ServerService.Listener {
     }
 
     // ---- instalacja ----
+    // Paper 1.12.2 build 1620 (hash obiektu z PaperMC)
     private static final String SERVER_URL =
-            "https://piston-data.mojang.com/v1/objects/886945bfb2b978778c3a0288fd7fab09d315b25f/server.jar";
-    private static final String SERVER_SHA1 = "886945bfb2b978778c3a0288fd7fab09d315b25f";
+            "https://fill-data.papermc.io/v1/objects/3a2041807f492dcdc34ebb324a287414946e3e05ec3df6fd03f5b5f7d9afc210/paper-1.12.2-1620.jar";
+
+    private static final String JRE_APK_URL =
+            "https://github.com/Google61/PojavLauncher-android4/releases/download/ics_old/app-debug.apk";
 
     private static final Net.Progress PROG = new Net.Progress() {
         public void onProgress(int pct, long bytes) {
@@ -144,30 +147,34 @@ public class MainActivity extends Activity implements ServerService.Listener {
                 File sdir = ServerService.serverDir(MainActivity.this);
                 sdir.mkdirs();
 
-                // 1) serwer: z karty SD albo z Mojanga
+                // 1) serwer: z karty SD -> wbudowany Paper w APK -> ewentualnie pobranie
                 boolean have = false;
                 for (String n : new String[]{"server.jar", "paper.jar"}) {
                     File l = new File(sd, n);
                     if (l.isFile()) { ServerService.log("[app] kopiuje " + n); copy(new FileInputStream(l), new File(sdir, n)); have = true; }
                 }
                 if (!have && !new File(sdir, "server.jar").isFile() && !new File(sdir, "paper.jar").isFile()) {
-                    File out = new File(sdir, "server.jar");
+                    File out = new File(sdir, "paper.jar");
                     boolean bundled = false;
                     try {
-                        InputStream ai = getAssets().open("server.jar");
-                        ServerService.log("[app] kopiuje wbudowany server.jar 1.12.2");
+                        InputStream ai = getAssets().open("paper.jar");
+                        ServerService.log("[app] kopiuje wbudowany Paper 1.12.2-1620...");
                         copy(ai, out); bundled = true;
+                        ServerService.log("[app] paper.jar OK (wbudowany, " + (out.length() / 1048576) + " MB)");
                     } catch (IOException noAsset) { /* brak w APK - pobierzemy */ }
                     if (!bundled) {
-                        ServerService.log("[app] pobieram server 1.12.2 z Mojang...");
-                        String h;
-                        try { h = Net.download(SERVER_URL, out, false, PROG); }
-                        catch (Exception e) {
-                            ServerService.log("[app] pobieranie: " + e + " - ponawiam z kontrola SHA-1");
-                            h = Net.download(SERVER_URL, out, true, PROG);   // bezpieczne: sprawdzamy hash
+                        ServerService.log("[app] pobieram Paper 1.12.2-1620 z PaperMC...");
+                        try {
+                            Net.download(SERVER_URL, out, false, PROG);
+                        } catch (Exception e) {
+                            ServerService.log("[app] pobieranie: " + e + " - ponawiam (trustAll)");
+                            Net.download(SERVER_URL, out, true, PROG);
                         }
-                        if (!SERVER_SHA1.equalsIgnoreCase(h)) { out.delete(); throw new IOException("zly SHA-1: " + h); }
-                        ServerService.log("[app] server.jar OK (SHA-1 sie zgadza)");
+                        if (!out.isFile() || out.length() < 1000000) {
+                            out.delete();
+                            throw new IOException("pobrany plik jest zbyt maly / uszkodzony");
+                        }
+                        ServerService.log("[app] paper.jar OK (" + (out.length() / 1048576) + " MB)");
                     }
                 }
 
@@ -194,9 +201,38 @@ public class MainActivity extends Activity implements ServerService.Listener {
                     chmodRec(jre);
                     write(new File(jre, ".installed"), "ok\n");
                 } else if (ServerService.findJava(jre, 3) == null || !new File(jre, ".installed").isFile()) {
-                    ServerService.log("[app] rozpakowuje wbudowane JRE 8 (ok. 100 MB, to potrwa 1-3 min)...");
                     deleteRec(jre);
-                    Archive.extract(getAssets().open("jre8-arm.tar.gz"), jre);
+                    InputStream bundledJre = null;
+                    try { bundledJre = getAssets().open("jre8-arm.tar.gz"); } catch (IOException noAsset) { }
+                    if (bundledJre != null) {
+                        ServerService.log("[app] rozpakowuje wbudowane JRE 8 (ok. 100 MB, to potrwa 1-3 min)...");
+                        Archive.extract(bundledJre, jre);
+                    } else {
+                        // APK zbudowano bez jre8-arm.tar.gz -> pobierz JRE z GitHuba i wyciagnij z APK Pojava
+                        ServerService.log("[app] W APK nie ma JRE - pobieram (ok. 46 MB) z GitHuba...");
+                        File apk = new File(getFilesDir(), "jre-src.apk");
+                        try {
+                            try { Net.download(JRE_APK_URL, apk, false, PROG); }
+                            catch (Exception e) {
+                                ServerService.log("[app] pobieranie: " + e + " - ponawiam (trustAll)");
+                                Net.download(JRE_APK_URL, apk, true, PROG);
+                            }
+                            if (apk.length() < 30L * 1048576L) throw new IOException("pobrany plik JRE jest zbyt maly: " + apk.length());
+                            java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk);
+                            try {
+                                java.util.zip.ZipEntry ze = zf.getEntry("assets/components/jre/bin-arm.tar.xz");
+                                if (ze == null) throw new IOException("brak JRE w pobranym APK");
+                                ServerService.log("[app] rozpakowuje JRE 8 (ok. 100 MB, to potrwa 1-3 min)...");
+                                Archive.extract(zf.getInputStream(ze), jre);
+                            } finally { zf.close(); }
+                        } finally { apk.delete(); }
+                        // odchudzenie + symlink libjsig -> zwykly plik (jak w get-jre.sh)
+                        for (String d : new String[]{"man", "lib/images", "lib/fonts", "lib/jfr", "lib/applet"})
+                            deleteRec(new File(jre, d));
+                        File jsig = new File(jre, "lib/aarch32/libjsig.so");
+                        File jsigC = new File(jre, "lib/aarch32/client/libjsig.so");
+                        if (jsig.isFile() && !jsigC.isFile()) { jsigC.getParentFile().mkdirs(); copy(new FileInputStream(jsig), jsigC); }
+                    }
                     chmodRec(jre);
                     write(new File(jre, ".installed"), "ok\n");
                 } else ServerService.log("[app] JRE juz zainstalowane");
